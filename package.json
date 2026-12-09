@@ -1,0 +1,53 @@
+{
+  "name": "tiptap-office-paste",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Paste from Word and Excel into Tiptap: copied content, and .docx and .xlsx files pasted or dropped",
+  "author": "JP Camara",
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./docx": "./src/files/docx.js",
+    "./xlsx": "./src/files/xlsx.js",
+    "./clipboard": "./src/clipboard/index.js"
+  },
+  "files": [
+    "src"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build:demo": "rm -rf demo/dist && esbuild demo/main.js --bundle --format=esm --splitting --outdir=demo/dist",
+    "test": "npm run build:demo && playwright test",
+    "corpus": "node tests/tools/corpus.mjs"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  },
+  "peerDependencies": {
+    "@tiptap/core": "^3.0.0",
+    "@tiptap/pm": "^3.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65",
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/extension-highlight": "^3.35.2",
+    "@tiptap/extension-image": "^3.35.2",
+    "@tiptap/extension-subscript": "^3.35.2",
+    "@tiptap/extension-superscript": "^3.35.2",
+    "@tiptap/extension-table": "^3.35.2",
+    "@tiptap/extension-text-align": "^3.35.2",
+    "@tiptap/extension-text-style": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2",
+    "esbuild": "^0.28.2",
+    "mammoth": "^1.13.1",
+    "ssf": "^0.11.2",
+    "xlsx": "^0.18.5"
+  },
+  "types": "src/index.d.ts"
+}

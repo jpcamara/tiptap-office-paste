@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tiptap-office-paste</title>
+<style>
+  :root { color-scheme: light dark; --line: #c9c9c9; --soft: #f4f4f4; }
+  @media (prefers-color-scheme: dark) { :root { --line: #4a4a4a; --soft: #262626; } }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 880px; padding: 24px 16px 80px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .lead { margin: 0 0 20px; opacity: .75; }
+  .tiptap { border: 1px solid var(--line); border-radius: 8px; min-height: 260px; padding: 12px 16px; outline: none; }
+  .tiptap.reading { opacity: .6; }
+  .tiptap table { border-collapse: collapse; margin: 12px 0; }
+  .tiptap td, .tiptap th { border: 1px solid var(--line); padding: 4px 8px; vertical-align: top; min-width: 2em; }
+  .tiptap th { background: var(--soft); }
+  .tiptap td p, .tiptap th p, .tiptap li p { margin: 0; }
+  .tiptap img { max-width: 100%; height: auto; }
+  .tiptap blockquote { border-left: 3px solid var(--line); margin-left: 0; padding-left: 16px; }
+  #note { min-height: 1.5em; margin: 8px 0 28px; font-size: 14px; opacity: .8; }
+  details { border: 1px solid var(--line); border-radius: 8px; padding: 8px 16px; margin-top: 12px; }
+  summary { cursor: pointer; font-weight: 600; }
+  #record { border: 1px dashed var(--line); border-radius: 8px; padding: 16px; margin: 12px 0; min-height: 3em; }
+  pre { background: var(--soft); border-radius: 8px; padding: 12px; overflow: auto; font-size: 12px; max-height: 320px; white-space: pre-wrap; word-break: break-all; }
+  button { font: inherit; padding: 4px 12px; }
+</style>
+</head>
+<body>
+<h1>Paste from Word and Excel</h1>
+<p class="lead">Copy something in Word or Excel and paste it, or paste or drop a .docx or .xlsx file.</p>
+<div id="editor"></div>
+<div id="note"></div>
+
+<details>
+  <summary>What the editor holds (HTML)</summary>
+  <pre id="html"></pre>
+</details>
+
+<details>
+  <summary>Record what a program puts on the clipboard</summary>
+  <p>Paste into the box. Nothing is inserted; what the clipboard held is listed, and can be saved as a file to test against.</p>
+  <div id="record" contenteditable="true"></div>
+  <p><button id="save" disabled>Save as JSON</button> <span id="kinds"></span></p>
+  <pre id="recorded"></pre>
+</details>
+
+<script type="module" src="dist/main.js"></script>
+</body>
+</html>
