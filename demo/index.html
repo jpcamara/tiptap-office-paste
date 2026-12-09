@@ -18,7 +18,12 @@
   .tiptap td p, .tiptap th p, .tiptap li p { margin: 0; }
   .tiptap img { max-width: 100%; height: auto; }
   .tiptap blockquote { border-left: 3px solid var(--line); margin-left: 0; padding-left: 16px; }
-  #note { min-height: 1.5em; margin: 8px 0 28px; font-size: 14px; opacity: .8; }
+  #note { min-height: 1.5em; margin: 8px 0 4px; font-size: 14px; opacity: .8; }
+  #choose { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); }
+  .links { font-size: 14px; margin: 0 0 28px; }
+  .tiptap ul[data-type="taskList"] { list-style: none; padding-left: 4px; }
+  .tiptap ul[data-type="taskList"] li { display: flex; gap: 8px; }
+  .tiptap pre { background: var(--soft); border-radius: 8px; padding: 8px 12px; overflow: auto; }
   details { border: 1px solid var(--line); border-radius: 8px; padding: 8px 16px; margin-top: 12px; }
   summary { cursor: pointer; font-weight: 600; }
   #record { border: 1px dashed var(--line); border-radius: 8px; padding: 16px; margin: 12px 0; min-height: 3em; }
@@ -30,7 +35,9 @@
 <h1>Paste from Word and Excel</h1>
 <p class="lead">Copy something in Word or Excel and paste it, or paste or drop a .docx or .xlsx file.</p>
 <div id="editor"></div>
+<div id="choose" hidden><span></span> <button data-choice="keep">Keep formatting</button> <button data-choice="clean">Remove formatting</button> <button data-choice="text">Text only</button> <button data-choice="none">Cancel</button></div>
 <div id="note"></div>
+<p class="links">Try: <a href="?">as it comes</a> · <a href="?choose=ask">ask each time</a> · <a href="?styles=keep&formatting">keep all formatting</a> · <a href="?styles=clean">remove formatting</a> · <a href="?locale=de-DE">numbers and dates as in Germany</a></p>
 
 <details>
   <summary>What the editor holds (HTML)</summary>

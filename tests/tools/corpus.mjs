@@ -8,7 +8,8 @@ import { join } from 'node:path'
 const SETS = [
   { dir: 'poi', url: 'https://github.com/apache/poi.git', at: '9af0ab6b9eadf71f7a3f1ea1a8877d286f112e1c', paths: ['test-data/document', 'test-data/spreadsheet'] },
   { dir: 'mammoth', url: 'https://github.com/mwilliamson/mammoth.js.git', at: '46b90953765e0bbd64be32b07f167ca83464aa41', paths: ['test/test-data'] },
-  { dir: 'ckeditor5', url: 'https://github.com/ckeditor/ckeditor5.git', at: '2aba7799fcd3c8cfba64d1da1bb2d2f74e5a7d4f', paths: ['packages/ckeditor5-paste-from-office/tests/_data'] }
+  { dir: 'ckeditor5', url: 'https://github.com/ckeditor/ckeditor5.git', at: '2aba7799fcd3c8cfba64d1da1bb2d2f74e5a7d4f', paths: ['packages/ckeditor5-paste-from-office/tests/_data'] },
+  { dir: 'ckeditor4', url: 'https://github.com/ckeditor/ckeditor4.git', at: '1b8366c446f6c6084dd4c7dd09633d530454f552', paths: ['tests/plugins/pastefromword', 'tests/plugins/pastefromgdocs', 'tests/plugins/pastefromlibreoffice', 'tests/plugins/pastetools'] }
 ]
 const root = 'tests/corpus'
 mkdirSync(root, { recursive: true })

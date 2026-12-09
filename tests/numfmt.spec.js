@@ -2,7 +2,7 @@
 // No browser is needed for these.
 import { test, expect } from '@playwright/test'
 import { createRequire } from 'node:module'
-import { format, general, isDateFormat, builtinFormat } from '../src/files/numfmt.js'
+import { format, general, isDateFormat, builtinFormat, localeData } from '../src/files/numfmt.js'
 import { FORMATS, VALUES, TEXTS } from './tools/formats.mjs'
 
 const table = (name, rows) => test(name, () => {
@@ -97,4 +97,37 @@ test('agrees with SheetJS\'s formatter on the common ground', () => {
   }
   expect(differ).toEqual([])
   expect(same).toBeGreaterThan(3500)
+})
+
+test('numbers and dates as another language writes them', () => {
+  const de = { locale: 'de-DE' }
+  expect(format(1234567.891, '#,##0.00', de)).toBe('1.234.567,89')
+  expect(format(1234.5, 'General', de)).toBe('1234,5')
+  expect(format(0.256, '0.0%', de)).toBe('25,6%')
+  expect(format(12345, '0.00E+00', de)).toBe('1,23E+04')
+  expect(format(-1234.5, '#,##0.00 "EUR";[Red]-#,##0.00 "EUR"', de)).toBe('-1.234,50 EUR')
+  expect(format(45292, 'dddd, d. mmmm yyyy', de)).toBe('Montag, 1. Januar 2024')
+  expect(format(45292, 'ddd d mmm', de)).toMatch(/^Mo\.? 1 Jan\.?$/)
+  // The system's short date: the order each language has.
+  expect(builtinFormat(14, 'de-DE')).toBe('d\\.m\\.yyyy')
+  expect(format(45292, builtinFormat(14, 'de-DE'), de)).toBe('1.1.2024')
+  expect(format(45292, builtinFormat(14, 'en-GB'), { locale: 'en-GB' })).toBe('01/01/2024')
+  expect(format(45292.75, builtinFormat(22, 'en-GB'), { locale: 'en-GB' })).toBe('01/01/2024 18:00')
+  expect(format(45292, builtinFormat(14))).toBe('1/1/2024')
+  // A format can name the language of its own month and day names.
+  expect(format(45292, '[$-40C]d mmmm yyyy')).toBe('1 janvier 2024')
+  expect(format(45292, '[$-407]mmmm', { locale: 'fr-FR' })).toBe('Januar')
+  expect(format(45292, '[$-409]mmmm d, yyyy', de)).toBe('January 1, 2024')
+  // The system's long date is the format's own pattern in English, and the
+  // reader's long date elsewhere.
+  expect(format(45292, '[$-F800]dddd, mmmm dd, yyyy')).toBe('Monday, January 01, 2024')
+  expect(format(45292, '[$-F800]dddd, mmmm dd, yyyy', de)).toBe('Montag, 1. Januar 2024')
+  // The workbook's days counted from 1904, with a language.
+  expect(format(43830, 'd. mmmm yyyy', { locale: 'de-DE', date1904: true })).toBe('1. Januar 2024')
+  // A language the browser does not know is English.
+  expect(localeData('not a locale').decimal).toBe('.')
+  expect(format(1234.5, '#,##0.00', { locale: 'not a locale' })).toBe('1,234.50')
+  // And the language of one call does not stay for the next.
+  expect(format(1234.5, '#,##0.00')).toBe('1,234.50')
+  expect(general(1234.5)).toBe('1234.5')
 })

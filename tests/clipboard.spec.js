@@ -16,7 +16,12 @@ test('which HTML is from Office', async ({ page }) => {
   expect(await source('<p style="mso-list:l0 level1 lfo1">x</p>')).toBe('word')
   expect(await source('<html xmlns:o="urn:schemas-microsoft-com:office:office"><body><p>x</p></body></html>')).toBe('office')
   expect(await source('<div class="OutlineElement Ltr SCXW1 BCX0"><p class="Paragraph SCXW1"><span class="TextRun SCXW1">x</span></p></div>')).toBe('office')
-  for (const other of ['', '<p>plain</p>', '<meta charset="utf-8"><b style="font-weight:normal" id="docs-internal-guid-1"><p>google</p></b>', '<table><tr><td>1</td></tr></table>', '<p class="msonormal-ish">x</p>', '<p>the word mso-list: in text</p>']) expect(await source(other), other).toBe(null)
+  expect(await source('<meta charset="utf-8"><b style="font-weight:normal" id="docs-internal-guid-1"><p>google</p></b>')).toBe('google-docs')
+  expect(await source('<google-sheets-html-origin><table><tr><td>1</td></tr></table>')).toBe('google-sheets')
+  expect(await source('<span data-sheets-value="{&quot;1&quot;:2}" data-sheets-userformat="{}">one cell</span>')).toBe('google-sheets')
+  expect(await source('<html><head><meta name="generator" content="LibreOffice 7.5 (Linux)"/></head><body><p>x</p></body></html>')).toBe('libreoffice')
+  expect(await source('<html><head><meta name="Generator" content="Cocoa HTML Writer"></head><body><p class="p1">x</p></body></html>')).toBe('apple')
+  for (const other of ['', '<p>plain</p>', '<table><tr><td>1</td></tr></table>', '<p class="msonormal-ish">x</p>', '<p>the word mso-list: in text</p>', '<p>about docs-internal-guid- and LibreOffice</p>']) expect(await source(other), other).toBe(null)
 })
 
 test('paragraphs, headings and the marks on text', async ({ page }) => {
@@ -183,4 +188,88 @@ test('nothing that runs comes through', async ({ page }) => {
     expect(found).toEqual({ bad: 0, handlers: 0, images: 0 })
   }
   expect(page.errors).toEqual([])
+})
+
+test('footnotes: their numbers in the text, the notes in a list at the end', async ({ page }) => {
+  const ref = (n, back) => `<a style='mso-footnote-id:ftn${n}' href="#_ftn${back ? 'ref' : ''}${n}" name="_ftn${back ? '' : 'ref'}${n}" title=""><span class=MsoFootnoteReference><span style='mso-special-character:footnote'><![if !supportFootnotes]><span class=MsoFootnoteReference><span style='font-size:10.0pt'>[${n}]</span></span><![endif]></span></span></a>`
+  const html = word(P('First' + ref(1) + ' and second' + ref(2) + '.') +
+    "<div style='mso-element:footnote-list'><![if !supportFootnotes]><br clear=all><hr align=left size=1 width=\"33%\"><![endif]>" +
+    "<div style='mso-element:footnote' id=ftn1><p class=MsoFootnoteText>" + ref(1, true) + ' A <i>note</i>.<o:p></o:p></p></div>' +
+    "<div style='mso-element:footnote' id=ftn2><p class=MsoFootnoteText>" + ref(2, true) + ' Another.<o:p></o:p></p></div></div>')
+  expect(await clipHTML(page, html)).toBe('<p>First<sup>1</sup> and second<sup>2</sup>.</p><hr><ol><li><p>A <em>note</em>.</p></li><li><p>Another.</p></li></ol>')
+})
+
+test('text set in a symbol font is the characters it looks like', async ({ page }) => {
+  const html = word(P("angle <span style='font-family:Symbol'>Ð</span> and <span style='font-family:Symbol;mso-char-type:symbol'>p</span>r<sup>2</sup> <span style='font-family:Wingdings;mso-char-type:symbol;mso-symbol-font-family:Wingdings'><span style='mso-char-type:symbol;mso-symbol-font-family:Wingdings'>ü</span></span> done"))
+  expect(await clipHTML(page, html)).toBe('<p>angle ∠ and πr<sup>2</sup> ✔ done</p>')
+})
+
+test('every look is kept when asked, and none when not', async ({ page }) => {
+  const html = word(
+    "<p class=MsoNormal dir=RTL style='margin-left:36.0pt;line-height:150%;text-align:right;direction:rtl'><span style='color:red;font-size:14.0pt;font-family:\"Georgia\",serif'>indented</span><o:p></o:p></p>" +
+    li('l0', 1, '·', 'disc') + li('l0', 2, 'o', 'circle') + li('l0', 3, '§', 'square') +
+    "<table class=MsoTableGrid border=1 cellspacing=0 cellpadding=0><tr><td width=200 style='width:150.0pt;background:#DDDDDD'>" + P('wide') + "</td><td width=100 style='width:75.0pt'>" + P('narrow') + '</td></tr><tr><td colspan=2 width=300>' + P('both') + '</td></tr></table>' +
+    '<pre>line one\n  line two</pre>')
+  expect(await clipHTML(page, html, { styles: 'keep' })).toBe(
+    '<p dir="rtl" style="text-align: right; margin-left: 48px; line-height: 1.5"><span style="color: #ff0000; font-size: 14pt; font-family: Georgia">indented</span></p>' +
+    '<ul style="list-style-type: disc"><li><p>disc</p><ul style="list-style-type: circle"><li><p>circle</p><ul style="list-style-type: square"><li><p>square</p></li></ul></li></ul></li></ul>' +
+    '<table><tbody><tr><td colwidth="200" style="background-color: #dddddd"><p><span style="font-size: 11pt; font-family: Calibri">wide</span></p></td><td colwidth="100"><p><span style="font-size: 11pt; font-family: Calibri">narrow</span></p></td></tr><tr><td colspan="2" colwidth="200,100"><p><span style="font-size: 11pt; font-family: Calibri">both</span></p></td></tr></tbody></table>' +
+    '<pre><code>line one\n  line two</code></pre>')
+  expect(await clipHTML(page, html, { styles: 'clean' })).toBe(
+    '<p>indented</p><ul><li><p>disc</p><ul><li><p>circle</p><ul><li><p>square</p></li></ul></li></ul></li></ul>' +
+    '<table><tbody><tr><td><p>wide</p></td><td><p>narrow</p></td></tr><tr><td colspan="2"><p>both</p></td></tr></tbody></table><pre><code>line one\n  line two</code></pre>')
+  // As it comes: colour, highlight, alignment and direction.
+  expect(await clipHTML(page, html)).toContain('<p dir="rtl" style="text-align: right"><span style="color: #ff0000">indented</span></p>')
+})
+
+test('content copied in Google Docs', async ({ page }) => {
+  const span = (text, css = '') => `<span style="font-size:11pt;font-family:Arial,sans-serif;color:#000000;background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre;white-space:pre-wrap;${css}">${text}</span>`
+  const para = (inner, css = '') => `<p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt;${css}">${inner}</p>`
+  const item = (type, inner, extra = '') => `<li dir="ltr" style="list-style-type:${type};font-size:11pt;font-family:Arial,sans-serif;color:#000000;background-color:transparent;font-weight:400;font-style:normal;vertical-align:baseline;white-space:pre;" aria-level="1"${extra}>${inner}</li>`
+  const html = '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-9f1c2d3e-7fff-1234-abcd-0123456789ab">' +
+    `<h1 dir="ltr" style="line-height:1.38;margin-top:20pt;margin-bottom:6pt;">${span('Heading', 'font-size:20pt;')}</h1>` +
+    para(span('plain ') + span('bold', 'font-weight:700;') + span(' ') + span('italic', 'font-style:italic;') + span(' ') + span('under', 'text-decoration:underline;') + span(' ') + span('red', 'color:#ff0000;') + span(' ') + span('marked', 'background-color:#ffff00;') + span(' x') + span('2', 'vertical-align:super;font-size:0.6em;') +
+      ' <a href="https://example.com/" style="text-decoration:none;">' + span('link', 'color:#1155cc;text-decoration:underline;') + '</a>') +
+    para(span('centred'), 'text-align:center;') + '<br />' +
+    '<ol style="margin-top:0;margin-bottom:0;padding-inline-start:48px;">' + item('decimal', para(span('one'))) +
+      '<ol style="margin-top:0;margin-bottom:0;padding-inline-start:48px;">' + item('lower-alpha', para(span('one a'))) + '<ul style="margin-top:0;margin-bottom:0;">' + item('square', para(span('deep'))) + '</ul></ol>' +
+      item('decimal', para(span('two'))) + '</ol>' +
+    '<ul style="margin-top:0;margin-bottom:0;padding-inline-start:28px;">' +
+      item('none', '<img src="data:image/png;base64,iVBORw0KGgo=" width="17.25" height="17.25" role="checkbox" aria-checked="true" aria-hidden="true" />' + `<p dir="ltr" role="presentation" style="line-height:1.38;">${span('done')}</p>`, ' role="checkbox" aria-checked="true"') +
+      item('none', `<p dir="ltr" role="presentation" style="line-height:1.38;">${span('to do')}</p>`, ' role="checkbox" aria-checked="false"') + '</ul>' +
+    '<div dir="ltr" style="margin-left:0pt;" align="left"><table style="border:none;border-collapse:collapse;"><colgroup><col width="120" /><col width="80" /></colgroup><tbody><tr style="height:0pt">' +
+      `<td style="border:solid #000000 1pt;vertical-align:top;background-color:#d9ead3;padding:5pt;">${para(span('cell', 'font-weight:700;'))}</td><td style="border:solid #000000 1pt;vertical-align:top;padding:5pt;">${para(span('other'))}</td></tr></tbody></table></div>` +
+    '</b><br class="Apple-interchange-newline">'
+  expect(await clipHTML(page, html)).toBe(
+    '<h1>Heading</h1><p>plain <strong>bold</strong> <em>italic</em> <u>under</u> <span style="color: #ff0000">red</span> <mark data-color="#ffff00" style="background-color: #ffff00">marked</mark> x<sup>2</sup> <a href="https://example.com/">link</a></p>' +
+    '<p style="text-align: center">centred</p><p></p>' +
+    '<ol><li><p>one</p><ol type="a"><li><p>one a</p><ul><li><p>deep</p></li></ul></li></ol></li><li><p>two</p></li></ol>' +
+    '<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>done</p></li><li data-type="taskItem" data-checked="false"><p>to do</p></li></ul>' +
+    '<table><tbody><tr><td><p><strong>cell</strong></p></td><td><p>other</p></td></tr></tbody></table>')
+  const kept = await clipHTML(page, html, { styles: 'keep' })
+  expect(kept).toContain('<td colwidth="120" style="background-color: #d9ead3">')
+  expect(kept).toContain('<ul style="list-style-type: square">')
+  expect(kept).toContain('line-height: 1.38')
+})
+
+test('cells copied in Google Sheets and in LibreOffice', async ({ page }) => {
+  const sheets = '<google-sheets-html-origin><style type="text/css"><!--td {border: 1px solid #cccccc;}br {mso-data-placement:same-cell;}--></style><table xmlns="http://www.w3.org/1999/xhtml" cellspacing="0" cellpadding="0" dir="ltr" border="1" style="table-layout:fixed;font-size:10pt;font-family:Arial;width:0px;border-collapse:collapse;border:none" data-sheets-root="1"><colgroup><col width="100"/><col width="100"/></colgroup><tbody>' +
+    '<tr style="height:21px;"><td style="overflow:hidden;padding:2px 3px 2px 3px;vertical-align:bottom;font-weight:bold;" data-sheets-value="{&quot;1&quot;:2,&quot;2&quot;:&quot;Item&quot;}">Item</td><td style="overflow:hidden;padding:2px 3px;vertical-align:bottom;background-color:#ffff00;text-align:right;" data-sheets-value="{&quot;1&quot;:3,&quot;3&quot;:12.5}" data-sheets-numberformat="{&quot;1&quot;:2,&quot;2&quot;:&quot;0.00&quot;,&quot;3&quot;:1}">12.50</td></tr>' +
+    '<tr style="height:21px;"><td style="overflow:hidden;padding:2px 3px;vertical-align:bottom;" rowspan="1" colspan="2" data-sheets-value="{&quot;1&quot;:2,&quot;2&quot;:&quot;wide&quot;}">wide<br/>two lines</td></tr></tbody></table>'
+  expect(await clipHTML(page, sheets, { styles: ['align', 'cellBackground'] })).toBe('<table><tbody><tr><td><p><strong>Item</strong></p></td><td style="background-color: #ffff00"><p style="text-align: right">12.50</p></td></tr><tr><td colspan="2"><p>wide<br>two lines</p></td></tr></tbody></table>')
+  expect(await clipHTML(page, '<style type="text/css"><!--td {border: 1px solid #cccccc;}--></style><span style="font-size:10pt;font-family:Arial;font-weight:bold;" data-sheets-value="{&quot;1&quot;:2,&quot;2&quot;:&quot;one&quot;}" data-sheets-userformat="{&quot;2&quot;:16897}">one cell</span>')).toBe('<p><strong>one cell</strong></p>')
+  const calc = '<html><head><meta http-equiv="content-type" content="text/html; charset=utf-8"/><title></title><meta name="generator" content="LibreOffice 7.5.3.2 (Linux)"/><style type="text/css">body,div,table,thead,tbody,tfoot,tr,th,td,p { font-family:"Liberation Sans"; font-size:x-small }</style></head><body><table cellspacing="0" border="0"><colgroup width="85"></colgroup><colgroup width="120"></colgroup>' +
+    '<tr><td height="17" align="left"><b>Name</b></td><td align="right" bgcolor="#FFFF00" sdval="5" sdnum="1033;"><font color="#FF0000">5</font></td></tr></table></body></html>'
+  expect(await clipHTML(page, calc, { styles: 'keep' })).toBe('<table><tbody><tr><td colwidth="85"><p><strong>Name</strong></p></td><td colwidth="120" style="background-color: #ffff00"><p style="text-align: right"><span style="color: #ff0000">5</span></p></td></tr></tbody></table>')
+  const writer = '<html><head><meta name="generator" content="LibreOffice 7.5.3.2 (Linux)"/></head><body lang="en-US" dir="ltr"><h2 class="western">Head</h2><p style="line-height: 100%; margin-bottom: 0in"><font color="#c9211e"><font face="Liberation Serif, serif"><font size="4" style="font-size: 14pt"><b>big red</b></font></font></font> <span style="background: #ffff00">marked</span></p><ol><li><p style="margin-bottom: 0in">one</p><ol type="a"><li><p>sub</p></li></ol></li></ol></body></html>'
+  expect(await clipHTML(page, writer)).toBe('<h2>Head</h2><p><span style="color: #c9211e"><strong>big red</strong></span> <mark data-color="#ffff00" style="background-color: #ffff00">marked</mark></p><ol><li><p>one</p><ol type="a"><li><p>sub</p></li></ol></li></ol>')
+})
+
+test('content copied in a Mac application (the sample is what the system itself wrote)', async ({ page }) => {
+  const { readFileSync } = await import('node:fs')
+  const html = readFileSync('tests/fixtures/cocoa.html', 'utf8')
+  expect(await page.evaluate((html) => window.office.officeSource(html), html)).toBe('apple')
+  expect(await clipHTML(page, html, { styles: ['color', 'align', 'cellBackground'] })).toBe(
+    '<p><strong>Title</strong></p><p>Plain <strong>bold</strong> <em>italic</em> <u>under</u> <span style="color: #fb0007">red</span> <a href="https://example.com/">link</a></p><p style="text-align: center">centred</p>' +
+    '<ul><li><p>one</p></li><li><p>two</p><ul><li><p>nested</p></li></ul></li></ul><ol><li><p>first</p></li></ol><table><tbody><tr><td><p>a</p></td><td style="background-color: #ffff0b"><p>b</p></td></tr></tbody></table>')
 })

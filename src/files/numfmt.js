@@ -19,10 +19,52 @@ const BUILTIN = {
 }
 // The format a built-in number stands for. The numbers of the East Asian date
 // formats are dates here too.
-export const builtinFormat = (id) => BUILTIN[id] || ((id >= 27 && id <= 36) || (id >= 50 && id <= 58) ? 'm/d/yyyy' : 'General')
+export const builtinFormat = (id, locale) => {
+  // The short date is the reader's own: day first in most of the world.
+  if (id === 14 || (id >= 27 && id <= 36) || (id >= 50 && id <= 58)) return localeData(locale).shortDate
+  if (id === 22) return localeData(locale).shortDate + ' h:mm'
+  return BUILTIN[id] || 'General'
+}
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+// What a language writes differently: the decimal point and the mark between
+// thousands, the names of months and days, the order of a short date. English
+// as in the United States is built in; the others are asked of the browser.
+const EN = { locale: 'en-US', decimal: '.', group: ',', months: MONTHS, monthsShort: MONTHS.map((m) => m.slice(0, 3)), days: DAYS, daysShort: DAYS.map((d) => d.slice(0, 3)), shortDate: 'm/d/yyyy' }
+const locales = new Map()
+export function localeData (locale) {
+  if (!locale || /^en(-us)?$/i.test(locale)) return EN
+  if (locales.has(locale)) return locales.get(locale)
+  let data = EN
+  try {
+    const number = new Intl.NumberFormat(locale, { useGrouping: true }).formatToParts(1234567.5)
+    const part = (type, or) => { const p = number.find((x) => x.type === type); return p ? p.value : or }
+    const name = (options, date) => new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' }).format(date)
+    const month = (m) => new Date(Date.UTC(2021, m, 15))
+    const day = (d) => new Date(Date.UTC(2021, 7, 1 + d))   // the first of August 2021 was a Sunday
+    const twelve = Array.from({ length: 12 }, (_, i) => i)
+    const seven = Array.from({ length: 7 }, (_, i) => i)
+    const short = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'numeric', day: 'numeric', timeZone: 'UTC' }).formatToParts(new Date(Date.UTC(2021, 2, 4)))
+    data = {
+      locale,
+      decimal: part('decimal', '.'),
+      group: part('group', ','),
+      months: twelve.map((m) => name({ month: 'long' }, month(m))),
+      monthsShort: twelve.map((m) => name({ month: 'short' }, month(m))),
+      days: seven.map((d) => name({ weekday: 'long' }, day(d))),
+      daysShort: seven.map((d) => name({ weekday: 'short' }, day(d))),
+      shortDate: short.map((p) => p.type === 'day' ? (p.value.length > 1 ? 'dd' : 'd') : p.type === 'month' ? (p.value.length > 1 ? 'mm' : 'm') : p.type === 'year' ? (p.value.length > 2 ? 'yyyy' : 'yy') : p.type === 'literal' ? p.value.replace(/./g, '\\$&') : '').join('')
+    }
+  } catch (e) {}
+  locales.set(locale, data)
+  return data
+}
+// The languages a format can name for its own month and day names ([$-407]).
+const LCIDS = { 0x401: 'ar-SA', 0x404: 'zh-TW', 0x405: 'cs-CZ', 0x406: 'da-DK', 0x407: 'de-DE', 0x408: 'el-GR', 0x409: 'en-US', 0x40a: 'es-ES', 0x40b: 'fi-FI', 0x40c: 'fr-FR', 0x40d: 'he-IL', 0x40e: 'hu-HU', 0x410: 'it-IT', 0x411: 'ja-JP', 0x412: 'ko-KR', 0x413: 'nl-NL', 0x414: 'nb-NO', 0x415: 'pl-PL', 0x416: 'pt-BR', 0x418: 'ro-RO', 0x419: 'ru-RU', 0x41a: 'hr-HR', 0x41b: 'sk-SK', 0x41d: 'sv-SE', 0x41e: 'th-TH', 0x41f: 'tr-TR', 0x422: 'uk-UA', 0x424: 'sl-SI', 0x425: 'et-EE', 0x426: 'lv-LV', 0x427: 'lt-LT', 0x42a: 'vi-VN', 0x804: 'zh-CN', 0x807: 'de-CH', 0x809: 'en-GB', 0x80a: 'es-MX', 0x80c: 'fr-BE', 0x813: 'nl-BE', 0x816: 'pt-PT', 0xc07: 'de-AT', 0xc09: 'en-AU', 0xc0a: 'es-ES', 0xc0c: 'fr-CA', 0x1009: 'en-CA' }
+// The language of the value being drawn (format() sets it).
+let L = EN
 
 const strip = (s) => s.indexOf('.') < 0 ? s : s.replace(/0+$/, '').replace(/\.$/, '')
 const sci = (s) => {
@@ -52,7 +94,7 @@ export function general (v) {
     o = strip(a.toFixed(11))
     if (o.length > 11 || o === '0') o = sci(a.toPrecision(6))
   }
-  return sign + o
+  return sign + (L.decimal === '.' ? o : o.replace('.', L.decimal))
 }
 
 // A number of fifteen digits (what Excel keeps) written out in full.
@@ -106,6 +148,7 @@ function tokenize (s) {
   const t = []
   const lit = (v) => { const last = t[t.length - 1]; if (last && last.k === 'lit') last.v += v; else t.push({ k: 'lit', v }) }
   let cond = null
+  let lcid = 0
   for (let i = 0; i < s.length;) {
     const c = s[i]
     if (c === '"') { const j = s.indexOf('"', i + 1); const end = j < 0 ? s.length : j; lit(s.slice(i + 1, end)); i = end + 1; continue }
@@ -119,7 +162,7 @@ function tokenize (s) {
       i = j + 1
       let m
       if (/^(h+|m+|s+)$/i.test(inner)) t.push({ k: 'elapsed', u: inner[0].toLowerCase(), n: inner.length })
-      else if ((m = /^\$([^-]*)(-.*)?$/.exec(inner))) { if (m[1]) lit(m[1]) } else if ((m = /^(<=|>=|<>|<|>|=)\s*(-?\d+(?:\.\d*)?(?:e[+-]?\d+)?)$/i.exec(inner))) cond = { op: m[1], v: +m[2] }
+      else if ((m = /^\$([^-]*)(-.*)?$/.exec(inner))) { if (m[1]) lit(m[1]); if (m[2]) { const id = parseInt(m[2].slice(1), 16); if (!isNaN(id)) lcid = id & 0xffff } } else if ((m = /^(<=|>=|<>|<|>|=)\s*(-?\d+(?:\.\d*)?(?:e[+-]?\d+)?)$/i.exec(inner))) cond = { op: m[1], v: +m[2] }
       continue
     }
     const rest = s.slice(i, i + 7)
@@ -144,15 +187,15 @@ function tokenize (s) {
     lit(c)
     i++
   }
-  return { tokens: t, cond }
+  return { tokens: t, cond, lcid }
 }
 
 const CHAR = { point: '.', comma: ',', percent: '%', slash: '/' }
 
 // A section made ready: what kind it is and what its parts mean.
 function prepare (text) {
-  const { tokens, cond } = tokenize(text)
-  const sec = { tokens, cond, kind: 'num' }
+  const { tokens, cond, lcid } = tokenize(text)
+  const sec = { tokens, cond, lcid, kind: 'num' }
   const has = (k) => tokens.some((t) => t.k === k)
   if (has('date') || has('elapsed') || has('ampm')) {
     sec.kind = 'date'
@@ -219,7 +262,7 @@ function fillWhole (tokens, digits, group) {
   let pos = 0   // how many digits have been written, from the right
   let left = places
   const digit = (d) => {
-    out = d + (group && pos > 0 && pos % 3 === 0 ? ',' : '') + out
+    out = d + (group && pos > 0 && pos % 3 === 0 ? L.group : '') + out
     pos++
   }
   for (let i = tokens.length - 1; i >= 0; i--) {
@@ -262,7 +305,7 @@ function fixed (v, sec) {
   const [whole, dec] = rounded(v, sec.decimals)
   const digits = whole === '0' ? '' : whole
   if (sec.point < 0) return fillWhole(tokens, digits, sec.group)
-  return fillWhole(tokens.slice(0, sec.point), digits, sec.group) + '.' + fillDecimals(tokens.slice(sec.point + 1), dec)
+  return fillWhole(tokens.slice(0, sec.point), digits, sec.group) + L.decimal + fillDecimals(tokens.slice(sec.point + 1), dec)
 }
 
 function exponent (v, sec) {
@@ -292,7 +335,7 @@ function exponent (v, sec) {
     }
   }
   let out = fillWhole(wholeTokens, whole === '0' && places > 1 ? '' : whole, false)
-  if (point >= 0) out += '.' + fillDecimals(decTokens, dec)
+  if (point >= 0) out += L.decimal + fillDecimals(decTokens, dec)
   const after = tokens.slice(sec.exp + 1)
   let stop = 0
   while (stop < after.length && after[stop].k === 'digit') stop++
@@ -371,6 +414,15 @@ function date (v, sec, date1904) {
     y = dt.getUTCFullYear(); mo = dt.getUTCMonth(); d = dt.getUTCDate()
   }
   const dow = (serial + 6) % 7
+  // The names are those of the language the format names, or the reader's.
+  const N = sec.lcid && LCIDS[sec.lcid] ? localeData(LCIDS[sec.lcid]) : L
+  // The system's own long date and time, where the reader's is not English.
+  if ((sec.lcid === 0xf800 || sec.lcid === 0xf400) && L !== EN && serial > 60) {
+    try {
+      const at = new Date(Date.UTC(y, mo, d, Math.floor(secs / 3600), Math.floor((secs % 3600) / 60), Math.floor(secs % 60)))
+      return new Intl.DateTimeFormat(L.locale, sec.lcid === 0xf800 ? { dateStyle: 'full', timeZone: 'UTC' } : { timeStyle: 'medium', timeZone: 'UTC' }).format(at)
+    } catch (e) {}
+  }
   const H = Math.floor(secs / 3600)
   const M = Math.floor((secs % 3600) / 60)
   const S = Math.floor(secs % 60)
@@ -379,9 +431,9 @@ function date (v, sec, date1904) {
     if (t.k === 'lit') out += t.v
     else if (t.k === 'date') {
       if (t.u === 'y') out += t.n <= 2 ? pad(y % 100, 2) : pad(y, 4)
-      else if (t.u === 'm') out += t.n === 1 ? mo + 1 : t.n === 2 ? pad(mo + 1, 2) : t.n === 3 ? MONTHS[mo].slice(0, 3) : t.n === 5 ? MONTHS[mo][0] : MONTHS[mo]
+      else if (t.u === 'm') out += t.n === 1 ? mo + 1 : t.n === 2 ? pad(mo + 1, 2) : t.n === 3 ? N.monthsShort[mo] : t.n === 5 ? Array.from(N.months[mo])[0] : N.months[mo]
       else if (t.u === 'min') out += t.n === 1 ? M : pad(M, 2)
-      else if (t.u === 'd') out += t.n === 1 ? d : t.n === 2 ? pad(d, 2) : t.n === 3 ? DAYS[dow].slice(0, 3) : DAYS[dow]
+      else if (t.u === 'd') out += t.n === 1 ? d : t.n === 2 ? pad(d, 2) : t.n === 3 ? N.daysShort[dow] : N.days[dow]
       else if (t.u === 'h') { const h = sec.twelve ? (H % 12) || 12 : H; out += t.n === 1 ? h : pad(h, 2) } else if (t.u === 's') out += t.n === 1 ? S : pad(S, 2)
     } else if (t.k === 'frac') out += '.' + (secs - Math.floor(secs)).toFixed(t.n).slice(2)
     else if (t.k === 'ampm') {
@@ -414,8 +466,13 @@ function literal (sec, value) {
 }
 
 // The text of a value in a format. `value` is a number, a string or a
-// boolean; `date1904` says the workbook counts its days from 1904.
-export function format (value, code, date1904 = false) {
+// boolean. `options` is { date1904, locale }: whether the workbook counts its
+// days from 1904, and whose decimal point and month names to write with
+// ('de-DE'; English as in the United States when not given). For the first
+// alone, true can be given in its place.
+export function format (value, code, options = false) {
+  const date1904 = typeof options === 'object' && options ? !!options.date1904 : !!options
+  L = localeData(typeof options === 'object' && options ? options.locale : undefined)
   if (value == null || value === '') return ''
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE'
   if (!code || /^general$/i.test(code)) return general(value)

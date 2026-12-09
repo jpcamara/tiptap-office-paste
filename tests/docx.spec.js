@@ -2,7 +2,7 @@
 // here from the XML a document has inside, so each test says exactly what it
 // is given.
 import { test, expect } from '@playwright/test'
-import { open, docx, docxHTML, p, r, styled, item, tc, tr, tbl, picture, PNG_URL, expectSafe } from './helpers.js'
+import { open, docx, docxHTML, p, r, styled, item, tc, tr, tbl, picture, PNG_URL, expectSafe, STYLES, NUMBERING } from './helpers.js'
 
 test.beforeEach(async ({ page }) => { await open(page) })
 const html = (page, body, parts, options) => docxHTML(page, docx(body, parts), options)
@@ -155,7 +155,7 @@ test('spaces, tabs, breaks, hidden text and capitals', async ({ page }) => {
   const body = p(r('  two  spaces   three ')) + p(r('a') + '<w:r><w:tab/></w:r>' + r('b') + '<w:r><w:br/></w:r>' + r('c') + '<w:r><w:br w:type="page"/></w:r>' + r('d') + '<w:r><w:cr/></w:r>' + r('e')) +
     p(r('seen') + r(' hidden', '<w:vanish/>') + r(' loud', '<w:caps/>') + '<w:r><w:noBreakHyphen/></w:r><w:r><w:softHyphen/></w:r>' + '<w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r><w:r><w:sym w:font="Arial" w:char="00E9"/></w:r>') +
     p(r('&lt;b&gt;not markup&lt;/b&gt; &amp; "quotes"'))
-  expect(await html(page, body)).toBe('<p>two \u00a0spaces \u00a0\u00a0three</p><p>a\tb<br>cd<br>e</p><p>seen LOUD\u2011\u00e9</p><p>&lt;b&gt;not markup&lt;/b&gt; &amp; "quotes"</p>')
+  expect(await html(page, body)).toBe('<p>two \u00a0spaces \u00a0\u00a0three</p><p>a\tb<br>cd<br>e</p><p>seen LOUD\u2011✔\u00e9</p><p>&lt;b&gt;not markup&lt;/b&gt; &amp; "quotes"</p>')
 })
 
 test('empty paragraphs are kept between text and left off at the ends; a lone line is a rule; quotes', async ({ page }) => {
@@ -197,4 +197,54 @@ test('text that looks like markup, and addresses that would run, come out harmle
     return { scripts: el.querySelectorAll('script, img, style, iframe').length, handlers: Array.from(el.querySelectorAll('*')).filter((e) => Array.from(e.attributes).some((a) => /^on/i.test(a.name))).length }
   }, out)
   expect(found).toEqual({ scripts: 0, handlers: 0 })
+})
+
+test('a table takes the look of its style: the first row, the bands, the fills', async ({ page }) => {
+  const styles = STYLES + `<w:style w:type="table" w:styleId="Grid"><w:name w:val="Grid Table 4"/><w:tblPr><w:tblStyleRowBandSize w:val="1"/></w:tblPr>
+    <w:tblStylePr w:type="firstRow"><w:rPr><w:b/><w:color w:val="FFFFFF"/></w:rPr><w:tcPr><w:shd w:val="clear" w:fill="4472C4"/></w:tcPr></w:tblStylePr>
+    <w:tblStylePr w:type="firstCol"><w:rPr><w:b/></w:rPr></w:tblStylePr>
+    <w:tblStylePr w:type="lastRow"><w:rPr><w:i/></w:rPr></w:tblStylePr>
+    <w:tblStylePr w:type="band1Horz"><w:tcPr><w:shd w:val="clear" w:fill="D9E2F3"/></w:tcPr></w:tblStylePr></w:style>`
+  const table = (look) => '<w:tbl><w:tblPr><w:tblStyle w:val="Grid"/>' + look + '</w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="1500"/></w:tblGrid>' +
+    tr(tc(p(r('H1'))) + tc(p(r('H2')))) + tr(tc(p(r('a'))) + tc(p(r('b', '<w:b w:val="0"/>')))) + tr(tc(p(r('c'))) + tc(p(r('d')), '<w:shd w:fill="FF0000"/>')) + tr(tc(p(r('e'))) + tc(p(r('f')))) + '</w:tbl>'
+  const all = { styles: ['color', 'cellBackground', 'columnWidth'] }
+  expect(await html(page, table('<w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="1" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>'), { styles }, all)).toBe('<table><tbody>' +
+    '<tr><td colwidth="200" style="background-color: #4472c4"><p><span style="color: #ffffff"><strong>H1</strong></span></p></td><td colwidth="100" style="background-color: #4472c4"><p><span style="color: #ffffff"><strong>H2</strong></span></p></td></tr>' +
+    '<tr><td colwidth="200" style="background-color: #d9e2f3"><p><strong>a</strong></p></td><td colwidth="100" style="background-color: #d9e2f3"><p>b</p></td></tr>' +
+    '<tr><td colwidth="200"><p><strong>c</strong></p></td><td colwidth="100" style="background-color: #ff0000"><p>d</p></td></tr>' +
+    '<tr><td colwidth="200" style="background-color: #d9e2f3"><p><strong>e</strong></p></td><td colwidth="100" style="background-color: #d9e2f3"><p>f</p></td></tr></tbody></table>')
+  // The table says which parts of the style it uses: here the last row and no bands.
+  expect(await html(page, table('<w:tblLook w:firstRow="0" w:lastRow="1" w:firstColumn="0" w:lastColumn="0" w:noHBand="1" w:noVBand="1"/>'), { styles })).toBe(
+    '<table><tbody><tr><td><p>H1</p></td><td><p>H2</p></td></tr><tr><td><p>a</p></td><td><p>b</p></td></tr><tr><td><p>c</p></td><td><p>d</p></td></tr><tr><td><p><em>e</em></p></td><td><p><em>f</em></p></td></tr></tbody></table>')
+})
+
+test('every look is kept when asked: how far in, how far apart, which way, which bullet', async ({ page }) => {
+  const body = p(r('in', '<w:color w:val="FF0000"/><w:sz w:val="28"/><w:rFonts w:ascii="Georgia"/>'), '<w:bidi/><w:spacing w:line="360" w:lineRule="auto"/><w:ind w:left="720"/><w:jc w:val="right"/>') +
+    p(r('exact'), '<w:spacing w:line="300" w:lineRule="exact"/>') + p(r('disc'), item(1)) + p(r('circle'), item(1, 1)) + p(r('square'), item(1, 2))
+  const numbering = NUMBERING.replace('w:val="•"', 'w:val="&#xF0B7;"').replace('w:val="§"', 'w:val="&#xF0A7;"')
+  expect(await html(page, body, { numbering }, { styles: 'keep' })).toBe(
+    '<p dir="rtl" style="text-align: right; margin-left: 48px; line-height: 1.5"><span style="color: #ff0000; font-size: 14pt; font-family: Georgia">in</span></p>' +
+    '<p><span style="font-size: 11pt; font-family: Calibri">exact</span></p>' +
+    '<ul style="list-style-type: disc"><li><p><span style="font-size: 11pt; font-family: Calibri">disc</span></p><ul style="list-style-type: circle"><li><p><span style="font-size: 11pt; font-family: Calibri">circle</span></p><ul style="list-style-type: square"><li><p><span style="font-size: 11pt; font-family: Calibri">square</span></p></li></ul></li></ul></li></ul>')
+  expect(await html(page, body, { numbering }, { styles: 'clean' })).toBe('<p>in</p><p>exact</p><ul><li><p>disc</p><ul><li><p>circle</p><ul><li><p>square</p></li></ul></li></ul></li></ul>')
+})
+
+test('which element a style becomes can be said, and lines of code are a block', async ({ page }) => {
+  const styles = STYLES + '<w:style w:type="paragraph" w:styleId="HTMLPreformatted"><w:name w:val="HTML Preformatted"/><w:basedOn w:val="Normal"/><w:rPr><w:rFonts w:ascii="Courier New"/></w:rPr></w:style>' +
+    '<w:style w:type="paragraph" w:styleId="Pull"><w:name w:val="Pull Quote"/><w:basedOn w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Listing"><w:name w:val="Listing"/><w:basedOn w:val="Normal"/></w:style>'
+  const body = p(r('if (a &lt; b) {'), styled('HTMLPreformatted')) + p(r('  return') + '<w:r><w:br/></w:r>' + r('}'), styled('HTMLPreformatted')) + p(r('said'), styled('Pull')) + p(r('listing'), styled('Listing')) + p(r('Big'), styled('Strong')) + p(r('One'), styled('Heading1'))
+  expect(await html(page, body, { styles })).toBe('<pre><code>if (a &lt; b) {\n  return\n}</code></pre><p>said</p><p>listing</p><p><strong>Big</strong></p><h1>One</h1>')
+  expect(await html(page, body, { styles }, { styleMap: { 'Pull Quote': 'blockquote', Listing: 'pre', 'strong para': 'h3', 'heading 1': 'p' } })).toBe('<pre><code>if (a &lt; b) {\n  return\n}</code></pre><blockquote><p>said</p></blockquote><pre><code>listing</code></pre><h3>Big</h3><p><span style="color: #2f5496"><strong>One</strong></span></p>')
+})
+
+test('tracked changes can be read as rejected', async ({ page }) => {
+  const body = p(r('kept ') + '<w:ins w:id="1" w:author="a">' + r('added ') + '</w:ins>' + '<w:del w:id="2" w:author="a"><w:r><w:delText xml:space="preserve">removed </w:delText></w:r></w:del>' + r('end'))
+  expect(await html(page, body)).toBe('<p>kept added end</p>')
+  expect(await html(page, body, {}, { changes: 'reject' })).toBe('<p>kept removed end</p>')
+})
+
+test('text in a symbol font, and a link that leads nowhere keeps none of a link\'s look', async ({ page }) => {
+  const body = p(r('area = ') + r('p', '<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>') + r('r') + '<w:r><w:sym w:font="Symbol" w:char="F0B3"/></w:r><w:r><w:sym w:font="Wingdings" w:char="F0E0"/></w:r>') +
+    p('<w:hyperlink w:anchor="_Toc1">' + r('inside', '<w:rStyle w:val="Hyperlink"/>') + '</w:hyperlink>')
+  expect(await html(page, body, {}, { styles: 'keep' })).toBe('<p><span style="font-size: 11pt; font-family: Calibri">area = </span><span style="font-size: 11pt">π</span><span style="font-size: 11pt; font-family: Calibri">r</span><span style="font-size: 11pt">≥→</span></p><p><span style="font-size: 11pt; font-family: Calibri">inside</span></p>')
 })

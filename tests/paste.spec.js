@@ -215,3 +215,154 @@ test('the options: which looks are kept, no pictures, one sheet', async ({ page 
   expect(html).toContain('>1</span></p>')
   expect(html).not.toMatch(/<h2>|>2</)
 })
+
+const RTF = '{\\rtf1 {\\*\\shppict{\\pict\\picwgoal150\\pichgoal150\\pngblip ' + PNG.toString('hex') + '}}}'
+const withPicture = word(P('see <img width=10 height=10 src="file:///C:/x/clip_image001.png"> here'))
+const styledWord = word(P("<span style='color:red;font-size:20.0pt'>big red</span> and <b>bold</b>"))
+
+test('the application can be asked how a paste is to go in', async ({ page }) => {
+  await open(page, 'choose=keep')
+  await paste(page, { 'text/html': styledWord, 'text/plain': 'big red and bold' })
+  // (Every look: the font and size Word's style gives the paragraph too.)
+  expect(await editorHTML(page)).toBe('<p><span style="color: rgb(255, 0, 0); font-family: Calibri; font-size: 20pt;">big red</span><span style="font-family: Calibri; font-size: 11pt;"> and <strong>bold</strong></span></p>')
+  expect(await page.evaluate(() => window.asked)).toEqual(['word'])
+
+  await open(page, 'choose=clean')
+  await paste(page, { 'text/html': styledWord, 'text/plain': 'big red and bold' })
+  expect(await editorHTML(page)).toBe('<p>big red and <strong>bold</strong></p>')
+
+  await open(page, 'choose=text')
+  await paste(page, { 'text/html': styledWord, 'text/plain': 'big red and bold' })
+  expect(await editorHTML(page)).toBe('<p>big red and bold</p>')
+
+  await open(page, 'choose=none')
+  await paste(page, { 'text/html': styledWord, 'text/plain': 'big red and bold' })
+  expect(await editorHTML(page)).toBe('<p></p>')
+  // What is not from a program this reads is not asked about.
+  await paste(page, { 'text/html': '<p>from the web</p>' })
+  expect(await editorHTML(page)).toBe('<p>from the web</p>')
+  expect(await page.evaluate(() => window.asked)).toEqual(['word'])
+})
+
+test('the answer can come later: the paste goes where the caret was', async ({ page }) => {
+  await open(page, 'choose=later-clean')
+  await setContent(page, '<p>one</p><p>two</p>', 4)
+  await paste(page, { 'text/html': styledWord, 'text/plain': 'x' }, [{ name: 'image.png', type: 'image/png', b64: PNG.toString('base64') }])
+  await page.evaluate(() => window.editor.commands.insertContentAt(1, 'zero '))
+  expect(await editorHTML(page)).toBe('<p>zero one</p><p>two</p>')
+  await settled(page)
+  await expect.poll(() => editorHTML(page)).toBe('<p>zero onebig red and <strong>bold</strong></p><p>two</p>')
+})
+
+test('files are asked about too', async ({ page }) => {
+  await open(page, 'choose=text')
+  await paste(page, {}, [{ name: 'a.docx', type: DOCX, b64: docx(p(r('Title'), styled('Heading1')) + p(r('bold', '<w:b/>') + r(' text'))) }])
+  await settled(page)
+  expect(await editorHTML(page)).toBe('<p>Title</p><p>bold text</p>')
+  expect(await page.evaluate(() => window.asked)).toEqual(['docx'])
+  await open(page, 'choose=none')
+  await paste(page, {}, [{ name: 'a.docx', type: DOCX, b64: docx(p(r('never'))) }])
+  await settled(page)
+  expect(await editorHTML(page)).toBe('<p></p>')
+})
+
+test('pictures can be handed to the application to keep, and get the address it gives them', async ({ page }) => {
+  await open(page, 'upload')
+  await paste(page, { 'text/html': withPicture, 'text/rtf': RTF })
+  // The picture is there at once, and has its new address a moment later.
+  expect(await editorHTML(page)).toContain('<img src="' + PNG_URL + '"')
+  await settled(page)
+  const html = await editorHTML(page)
+  expect(html).toContain('<img src="https://uploads.example/1.png"')
+  expect(html).not.toContain('data:')
+  expect(await page.evaluate(() => window.uploads)).toEqual([{ size: PNG.length, type: 'image/png', source: 'word' }])
+
+  // From a file as well.
+  await setContent(page, '<p></p>')
+  await paste(page, {}, [{ name: 'a.docx', type: DOCX, b64: docx(p(picture('rIdP')) + p(picture('rIdP')), { rels: [{ id: 'rIdP', type: 'image', target: 'media/image1.png' }] }) }])
+  await settled(page)
+  expect((await editorHTML(page)).match(/<img src="https:\/\/uploads\.example\/2\.png"/g).length).toBe(2)
+  expect(await page.evaluate(() => window.uploads.length)).toBe(2)
+
+  // One that can not be kept stays as it came, and the application is told.
+  await open(page, 'upload=fail')
+  await paste(page, { 'text/html': withPicture, 'text/rtf': RTF })
+  await settled(page)
+  expect(await editorHTML(page)).toContain('<img src="' + PNG_URL + '"')
+  expect(await page.evaluate(() => window.errors)).toEqual(['The upload failed'])
+})
+
+test('pictures Safari hands over as addresses of its own are fetched while they last', async ({ page }) => {
+  await open(page)
+  const url = await page.evaluate((b64) => URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/png' })), PNG.toString('base64'))
+  expect(url).toMatch(/^blob:http/)
+  await paste(page, { 'text/html': word(P('see <img width=48 height=48 src="' + url + '" v:shapes="P1"> here')) })
+  await settled(page)
+  await expect.poll(() => editorHTML(page)).toContain('<img src="' + PNG_URL + '"')
+  // One that is gone leaves no broken picture.
+  await setContent(page, '<p></p>')
+  const gone = await page.evaluate(() => { const u = URL.createObjectURL(new Blob(['x'], { type: 'image/png' })); URL.revokeObjectURL(u); return u })
+  await paste(page, { 'text/html': word(P('none <img width=48 height=48 src="' + gone + '"> left')) })
+  await settled(page)
+  await expect.poll(() => editorHTML(page)).not.toContain('<img')
+  expect(await editorHTML(page)).toContain('none')
+})
+
+test('only the programs that are asked for are read', async ({ page }) => {
+  await open(page, 'sources=word')
+  // Excel's cells go to the editor as Excel wrote them: with the colspan it
+  // gives a cell whose text runs over its neighbours and does not mean.
+  const cells = excel("<tr><td colspan=2 style='mso-ignore:colspan'>long text</td><td>x</td></tr>")
+  await paste(page, { 'text/html': cells })
+  expect(await editorHTML(page)).toContain('colspan="2"')
+  await open(page)
+  await paste(page, { 'text/html': cells })
+  expect(await editorHTML(page)).not.toContain('colspan="2"')
+  await open(page, 'sources=word')
+  await setContent(page, '<p></p>')
+  await paste(page, { 'text/html': word(li('l0', 1, '·', 'item')) })
+  expect(await editorHTML(page)).toContain('<ul><li><p>item</p></li></ul>')
+})
+
+test('content dragged in from Word', async ({ page }) => {
+  await open(page)
+  await setContent(page, '<p>first</p><p>second</p>', 1)
+  await drop(page, [], '.tiptap p', { 'text/html': withPicture, 'text/rtf': RTF, 'text/plain': 'see here' })
+  const html = await editorHTML(page)
+  expect(html).toContain('see')
+  expect(html).toContain('<img src="' + PNG_URL + '"')
+  expect(html).not.toMatch(/mso|file:/)
+})
+
+test('content from Google Docs, with a list of things to tick off', async ({ page }) => {
+  await open(page)
+  const span = (text, css = '') => `<span style="font-size:11pt;font-family:Arial,sans-serif;color:#000000;background-color:transparent;font-weight:400;font-style:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap;${css}">${text}</span>`
+  const html = '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1234"><p dir="ltr" style="line-height:1.38;">' + span('not bold, ') + span('bold', 'font-weight:700;') + '</p>' +
+    '<ul><li dir="ltr" style="list-style-type:none;" role="checkbox" aria-checked="true"><p dir="ltr" role="presentation">' + span('done') + '</p></li><li dir="ltr" style="list-style-type:none;" role="checkbox" aria-checked="false"><p dir="ltr" role="presentation">' + span('to do') + '</p></li></ul></b>'
+  await paste(page, { 'text/html': html })
+  const doc = await json(page)
+  expect(doc.content[0].content.map((n) => [n.text, (n.marks || []).map((m) => m.type)])).toEqual([['not bold, ', []], ['bold', ['bold']]])
+  expect(doc.content[1].type).toBe('taskList')
+  expect(doc.content[1].content.map((item) => [item.type, item.attrs.checked, item.content[0].content[0].text])).toEqual([['taskItem', true, 'done'], ['taskItem', false, 'to do']])
+})
+
+test('all the formatting is kept when asked, with the attributes to hold it', async ({ page }) => {
+  await open(page, 'styles=keep&formatting')
+  await paste(page, { 'text/html': word('<h2>Head<o:p></o:p></h2>' + "<p class=MsoNormal style='margin-left:36.0pt;line-height:150%'>indented<o:p></o:p></p>" + li('l0', 1, '§', 'square') +
+    "<table class=MsoTableGrid border=1 cellspacing=0 cellpadding=0><tr><td width=200 style='background:#DDDDDD'>" + P('grey') + '</td><td width=100>' + P('plain') + '</td></tr></table>') })
+  const html = await editorHTML(page)
+  expect(html).toContain('<p style="margin-left: 48px; line-height: 1.5;">')
+  expect(html).toContain('<ul style="list-style-type: square;">')
+  // (The browsers write the two attributes in different orders.)
+  expect(html).toMatch(/<td (colwidth="200" style="background-color: rgb\(221, 221, 221\);"|style="background-color: rgb\(221, 221, 221\);" colwidth="200")>/)
+  expect(html).toContain('<col style="width: 200px;">')
+})
+
+test('numbers and dates of a workbook in the language that is asked for', async ({ page }) => {
+  await open(page, 'locale=de-DE')
+  await paste(page, {}, [{ name: 's.xlsx', type: XLSX, b64: xlsx([{ name: 'S', data: row(1, c('A1', 1234.5, '', 2) + c('B1', 45292, '', 4)) }]) }])
+  await settled(page)
+  const html = await editorHTML(page)
+  expect(html).toContain('1234,50')
+  expect(html).toContain('1.1.2024')
+})

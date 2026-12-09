@@ -121,3 +121,11 @@ test('text that looks like markup stays text', async ({ page }) => {
   expect(out).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
   expect(out).not.toMatch(/<script|<img|<b>/)
 })
+
+test('the widths of the columns, and numbers and dates in the reader\'s language', async ({ page }) => {
+  const data = row(1, c('A1', 1234.5, '', 2) + c('B1', 45292, '', 4) + c('C1', 0.5))
+  const before = '<cols><col min="1" max="1" width="20" customWidth="1"/><col min="3" max="3" width="5.5" customWidth="1"/></cols>'
+  expect(await xlsxHTML(page, xlsx([{ name: 'S', data, before }]), { styles: ['columnWidth'] })).toBe(table([td('1234.50', ' colwidth="145"'), td('1/1/2024', ' colwidth="64"'), td('0.5', ' colwidth="44"')]))
+  expect(await xlsxHTML(page, xlsx([{ name: 'S', data }]), { styles: ['columnWidth'] })).toBe(table([td('1234.50'), td('1/1/2024'), td('0.5')]))
+  expect(await xlsxHTML(page, xlsx([{ name: 'S', data }]), { locale: 'de-DE', styles: [] })).toBe(table([td('1234,50'), td('1.1.2024'), td('0,5')]))
+})

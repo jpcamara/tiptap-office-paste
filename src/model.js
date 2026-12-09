@@ -10,7 +10,12 @@
 //   { t: 'list', ordered, kind, start, items: [blocks] }
 //   { t: 'table', rows: [{ cells: [{ header, colspan, rowspan, bg, blocks }] }] }
 //   { t: 'quote', blocks }
+//   { t: 'pre', text }                      text kept as it is written
 //   { t: 'hr' }
+// A paragraph or heading can also say `indent` (pixels), `lineHeight` (as a
+// multiple) and `dir: 'rtl'`; a list item `bullet` ('disc', 'circle',
+// 'square') or `checked` (it is a thing to tick off); a table `widths` (the
+// pixels of each column).
 // and a run is one of
 //   { text, b, i, u, s, va: 'sup' | 'sub', color, bg, size, font, href }
 //   { img: { src, alt, width, height }, href }
@@ -66,18 +71,20 @@ export function color (value) {
   return out
 }
 
-const KEEP = ['color', 'highlight', 'align']
+// The looks of a document that can be kept. By default the ones that are part
+// of what the text says; 'keep' keeps them all and 'clean' none, so that only
+// the structure and bold, italic and the like remain.
+export const STYLES = ['color', 'highlight', 'align', 'direction', 'fontSize', 'fontFamily', 'cellBackground', 'columnWidth', 'indent', 'lineHeight', 'listStyle']
+const KEEP = ['color', 'highlight', 'align', 'direction']
 export const settings = (options = {}) => {
-  const styles = new Set(options.styles || KEEP)
-  return {
-    color: styles.has('color'),
-    highlight: styles.has('highlight'),
-    align: styles.has('align'),
-    fontSize: styles.has('fontSize'),
-    fontFamily: styles.has('fontFamily'),
-    cellBackground: styles.has('cellBackground'),
-    images: options.images !== false
-  }
+  const given = options.styles
+  const styles = new Set(given === 'keep' ? STYLES : given === 'clean' ? [] : Array.isArray(given) ? given : KEEP)
+  // (`blobs` lets through pictures the browser holds for this page alone,
+  // which Safari gives for Word's; the extension asks for them and puts what
+  // they hold in their place.)
+  const set = { images: options.images !== false, blobs: options.blobs === true }
+  for (const name of STYLES) set[name] = styles.has(name)
+  return set
 }
 
 const isSpace = (text) => /^[ \t\n\r\u00a0]*$/.test(text)
@@ -111,7 +118,7 @@ function tidy (runs, set, heading) {
   for (const run of runs) {
     const href = safeLink(run.href) || undefined
     if (run.img) {
-      const src = set.images && safePicture(run.img.src)
+      const src = set.images && (safePicture(run.img.src) || (set.blobs && /^blob:https?:\/\/[^\s"'<>]+$/i.test(run.img.src) ? run.img.src : null))
       if (src) out.push({ img: { ...run.img, src }, href })
     } else if (run.br) {
       out.push({ br: true })
@@ -181,8 +188,18 @@ function writeTidy (list) {
 }
 
 const ALIGN = { center: 'center', right: 'right', justify: 'justify' }
-const alignAttr = (b, set) => set.align && ALIGN[b.align] ? ' style="text-align: ' + ALIGN[b.align] + '"' : ''
+// The attributes of a paragraph or heading: how it is aligned, how far in it
+// stands, how far apart its lines are, which way its text runs.
+function blockAttrs (b, set) {
+  const css = []
+  if (set.align && ALIGN[b.align]) css.push('text-align: ' + ALIGN[b.align])
+  if (set.indent && b.indent >= 8 && b.indent <= 2000) css.push('margin-left: ' + Math.round(b.indent) + 'px')
+  if (set.lineHeight && b.lineHeight >= 0.5 && b.lineHeight <= 5 && Math.abs(b.lineHeight - 1) > 0.005) css.push('line-height: ' + Math.round(b.lineHeight * 100) / 100)
+  return (set.direction && b.dir === 'rtl' ? ' dir="rtl"' : '') + (css.length ? ' style="' + css.join('; ') + '"' : '')
+}
 const KINDS = { a: 'a', A: 'A', i: 'i', I: 'I' }
+const MARKERS = { disc: 'disc', circle: 'circle', square: 'square' }
+const plain = (b) => ({ t: 'p', runs: b.runs, align: b.align, dir: b.dir, lineHeight: b.lineHeight })
 
 // Paragraphs marked as list items, gathered into lists. An item can be one
 // level deeper than the item before it and no more: a level that is skipped
@@ -193,24 +210,49 @@ export function nestLists (blocks) {
   for (const b of blocks) {
     if (b.t === 'p' && b.cont && open.length && !b.list) {
       const list = open[open.length - 1].list
-      list.items[list.items.length - 1].push({ t: 'p', runs: b.runs, align: b.align })
+      list.items[list.items.length - 1].push(plain(b))
       continue
     }
     if (!(b.t === 'p' && b.list)) { open = []; out.push(b); continue }
     const want = Math.max(0, Math.min(b.list.level | 0, open.length))
     open.length = Math.min(open.length, want + 1)
     const at = open[want]
-    if (at && (at.list.ordered !== !!b.list.ordered || at.id !== b.list.id || at.list.kind !== (b.list.kind || undefined))) {
+    const task = typeof b.list.checked === 'boolean'
+    if (at && (at.list.ordered !== !!b.list.ordered || at.id !== b.list.id || at.list.kind !== (b.list.kind || undefined) || !!at.list.task !== task)) {
       // Another list starts at this level.
       open.length = want
     }
     if (!open[want]) {
-      const list = { t: 'list', ordered: !!b.list.ordered, kind: b.list.kind || undefined, start: b.list.start, items: [] }
+      const list = { t: 'list', ordered: !!b.list.ordered, kind: b.list.kind || undefined, start: b.list.start, marker: b.list.bullet, task, items: [] }
       if (want === 0) out.push(list)
       else { const up = open[want - 1].list; up.items[up.items.length - 1].push(list) }
       open[want] = { list, id: b.list.id }
     }
-    open[want].list.items.push([{ t: 'p', runs: b.runs, align: b.align }])
+    const item = [plain(b)]
+    if (task) item.checked = b.list.checked
+    open[want].list.items.push(item)
+  }
+  return out
+}
+
+// The colwidth of each cell, from the widths of the table's columns: where
+// the cell stands is counted from the cells before it and the ones that
+// reach down from the rows above.
+function cellWidths (table) {
+  const widths = table.widths
+  const out = new Map()
+  if (!widths || !widths.length || widths.some((w) => !(w > 0))) return out
+  const taken = []   // by column: how many more rows a cell from above covers
+  for (const row of table.rows) {
+    let col = 0
+    for (const c of row.cells) {
+      while (taken[col] > 0) col++
+      const span = Math.max(1, c.colspan | 0)
+      if (col + span <= widths.length) out.set(c, widths.slice(col, col + span).map((w) => Math.max(10, Math.min(2000, Math.round(w)))).join(','))
+      for (let i = 0; i < span; i++) taken[col + i] = Math.max(1, c.rowspan | 0)
+      col += span
+    }
+    for (let i = 0; i < taken.length; i++) if (taken[i] > 0) taken[i]--
   }
   return out
 }
@@ -225,32 +267,36 @@ function writeBlocks (blocks, set) {
       // beside them, and one whose pictures stand in a line of text puts
       // the paragraph around them itself.
       if (runs.length && runs.every((r) => r.img)) html += writeTidy(runs)
-      else html += '<p' + alignAttr(b, set) + '>' + writeTidy(runs) + '</p>'
-    }
-    else if (b.t === 'h') {
+      else html += '<p' + blockAttrs(b, set) + '>' + writeTidy(runs) + '</p>'
+    } else if (b.t === 'h') {
       const n = Math.max(1, Math.min(6, b.level | 0))
       // A heading holds text and nothing else: its pictures follow it in a
       // paragraph of their own.
       const inner = writeRuns(b.runs.filter((r) => !r.img), set, true)
       const pictures = writeRuns(b.runs.filter((r) => r.img), set)
-      if (inner) html += '<h' + n + alignAttr(b, set) + '>' + inner + '</h' + n + '>'
+      if (inner) html += '<h' + n + blockAttrs(b, set) + '>' + inner + '</h' + n + '>'
       if (pictures) html += pictures
       else if (!inner) html += '<p></p>'
     } else if (b.t === 'list') {
       const tag = b.ordered ? 'ol' : 'ul'
+      // A list of things to tick off, the way Tiptap's task list reads it.
+      const task = b.task && b.items.every((item) => typeof item.checked === 'boolean')
       let open = '<' + tag
+      if (task) open += ' data-type="taskList"'
       if (b.ordered && b.start > 1) open += ' start="' + (b.start | 0) + '"'
       if (b.ordered && KINDS[b.kind]) open += ' type="' + KINDS[b.kind] + '"'
+      if (!b.ordered && !task && set.listStyle && MARKERS[b.marker]) open += ' style="list-style-type: ' + MARKERS[b.marker] + '"'
       html += open + '>'
       for (const item of b.items) {
         // An item starts with a paragraph.
         const inner = item.length && item[0].t === 'p' ? item : [{ t: 'p', runs: [] }, ...item]
-        html += '<li>' + writeBlocks(inner, set) + '</li>'
+        html += (task ? '<li data-type="taskItem" data-checked="' + (item.checked ? 'true' : 'false') + '">' : '<li>') + writeBlocks(inner, set) + '</li>'
       }
       html += '</' + tag + '>'
     } else if (b.t === 'table') {
       const rows = b.rows.filter((r) => r.cells.length)
       if (!rows.length) continue
+      const widths = set.columnWidth ? cellWidths(b) : new Map()
       html += '<table><tbody>'
       for (const row of rows) {
         html += '<tr>'
@@ -259,6 +305,7 @@ function writeBlocks (blocks, set) {
           let open = '<' + tag
           if (c.colspan > 1) open += ' colspan="' + (c.colspan | 0) + '"'
           if (c.rowspan > 1) open += ' rowspan="' + (c.rowspan | 0) + '"'
+          if (widths.has(c)) open += ' colwidth="' + widths.get(c) + '"'
           const bg = set.cellBackground && color(c.bg)
           if (bg && bg !== '#ffffff') open += ' style="background-color: ' + bg + '"'
           const inner = c.blocks && c.blocks.length ? c.blocks : [{ t: 'p', runs: [] }]
@@ -269,6 +316,8 @@ function writeBlocks (blocks, set) {
       html += '</tbody></table>'
     } else if (b.t === 'quote') {
       html += '<blockquote>' + (writeBlocks(b.blocks, set) || '<p></p>') + '</blockquote>'
+    } else if (b.t === 'pre') {
+      html += '<pre><code>' + esc(b.text) + '</code></pre>'
     } else if (b.t === 'hr') html += '<hr>'
   }
   return html
@@ -302,6 +351,7 @@ export function toText (blocks) {
       else if (b.t === 'list') b.items.forEach(walk)
       else if (b.t === 'table') b.rows.forEach((r) => r.cells.forEach((c) => walk(c.blocks)))
       else if (b.t === 'quote') walk(b.blocks)
+      else if (b.t === 'pre') lines.push(...b.text.split('\n'))
     }
   }
   walk(blocks)

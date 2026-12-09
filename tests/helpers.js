@@ -172,16 +172,16 @@ export async function paste (page, data = {}, files = []) {
     window.editor.view.dom.dispatchEvent(event)
   }, { data, files })
 }
-export async function drop (page, files, selector = '.tiptap p') {
-  await page.evaluate(({ files, selector }) => {
+export async function drop (page, files, selector = '.tiptap p', data = {}) {
+  await page.evaluate(({ files, selector, data }) => {
     const list = files.map((f) => new File([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], f.name, { type: f.type || '' }))
     const box = (document.querySelectorAll(selector)[document.querySelectorAll(selector).length - 1]).getBoundingClientRect()
     const event = new Event('drop', { bubbles: true, cancelable: true })
-    Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], getData: () => '', files: list, items: [] } })
+    Object.defineProperty(event, 'dataTransfer', { value: { types: Object.keys(data).concat(list.length ? ['Files'] : []), getData: (t) => data[t] || '', files: list, items: [] } })
     Object.defineProperty(event, 'clientX', { value: box.left + 5 })
     Object.defineProperty(event, 'clientY', { value: box.top + box.height / 2 })
     window.editor.view.dom.dispatchEvent(event)
-  }, { files, selector })
+  }, { files, selector, data })
 }
 export const editorHTML = (page) => page.evaluate(() => window.editor.getHTML())
 export const settled = (page) => expect.poll(() => page.evaluate(() => window.editor.storage.officePaste.pending)).toBe(0)

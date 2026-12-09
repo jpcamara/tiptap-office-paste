@@ -9,6 +9,9 @@
 //   • mammoth.js's test documents
 //   • CKEditor 5's paste-from-office samples: what Word put on the clipboard
 //     for a document, beside the document itself
+//   • CKEditor 4's: more than a thousand samples of what Word, Excel, Google
+//     Docs and LibreOffice put on the clipboard, in several versions and
+//     through several browsers, many of them documents from bug reports
 import { test, expect } from '@playwright/test'
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -19,7 +22,8 @@ import { sameHTML, sameCell } from './tools/normal.mjs'
 const require = createRequire(import.meta.url)
 const ROOT = 'tests/corpus'
 const SAMPLES = join(ROOT, 'ckeditor5/packages/ckeditor5-paste-from-office/tests/_data')
-const have = existsSync(join(ROOT, 'poi')) && existsSync(join(ROOT, 'mammoth')) && existsSync(SAMPLES)
+const SAMPLES4 = join(ROOT, 'ckeditor4/tests/plugins')
+const have = existsSync(join(ROOT, 'poi')) && existsSync(join(ROOT, 'mammoth')) && existsSync(SAMPLES) && existsSync(SAMPLES4)
 
 const files = (dir, pattern) => {
   const out = []
@@ -27,7 +31,7 @@ const files = (dir, pattern) => {
   if (existsSync(dir)) walk(dir)
   return out.sort()
 }
-const short = (path) => path.replace(ROOT + '/', '').replace('ckeditor5/packages/ckeditor5-paste-from-office/tests/_data/', 'samples/').replace('poi/test-data/', 'poi/').replace('mammoth/test/test-data/', 'mammoth/')
+const short = (path) => path.replace(ROOT + '/', '').replace('ckeditor5/packages/ckeditor5-paste-from-office/tests/_data/', 'samples/').replace('ckeditor4/tests/plugins/', 'samples4/').replace('pastefromword/generated/_fixtures/', '').replace('poi/test-data/', 'poi/').replace('mammoth/test/test-data/', 'mammoth/')
 
 test.describe('real files', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'the readers are the same code in every browser; the other tests run it in each')
@@ -100,7 +104,13 @@ test.describe('real files', () => {
     'poi/document/form_footnotes.docx': 'the number of a note',
     'poi/document/shapes-with-text.docx': 'the text of a second shape',
     'poi/document/table_footnotes.docx': 'the notes themselves',
-    'poi/document/unicode-path.docx': 'a zip with two parts of one name, read the other way'
+    'poi/document/unicode-path.docx': 'a zip with two parts of one name, read the other way',
+    'samples4/Tickets/11987sample1/11987sample1.docx': 'an arrow of a symbol font, written as an arrow every font has',
+    'samples4/Tickets/12740WSGCN-3550_Test_document_minimal/12740WSGCN-3550 Test document minimal.docx': 'the number of a numbered heading',
+    'samples4/Tickets/16833Numbered_lists/16833Numbered.and.Bulleted.Lists.with.Headings.docx': 'the number of a numbered heading',
+    'samples4/Tickets/7269Test_with_footnote/7269Test with footnote.docx': 'the notes themselves',
+    'samples4/Tickets/9424CK_Sample_word_document/9424CK_Sample word document.docx': 'the number of a note',
+    'samples4/Tickets/9426CK_Sample_word_document/9426CK_Sample_word_document.docx': 'the number of a note'
   }
   test('the text of every document is the text mammoth.js reads', async ({ page }) => {
     const mammoth = require('mammoth')
@@ -118,7 +128,7 @@ test.describe('real files', () => {
       else differ.push(short(path))
     }
     expect(differ.sort()).toEqual(Object.keys(MORE).sort())
-    expect(same).toBeGreaterThan(150)
+    expect(same).toBeGreaterThan(300)
   })
 
   // The text of every cell is what SheetJS writes for it, with these known
@@ -219,14 +229,41 @@ test.describe('real files', () => {
     expect(safari).toBeGreaterThan(15)
   })
 
-  test('every clipboard sample comes out clean', async ({ page }) => {
-    const inputs = files(SAMPLES, /^input.*\.html$/)
-    expect(inputs.length).toBeGreaterThan(100)
-    for (const path of inputs) {
-      const out = await page.evaluate((html) => window.office.officeToHTML(html, { styles: ['color', 'highlight', 'align', 'fontSize', 'fontFamily', 'cellBackground'] }), readFileSync(path, 'utf8'))
-      expectSafe(out)
-      expect(out, short(path)).not.toMatch(/mso-|class=|<o:p|<!--|<font|<div|<b>|<i>|file:\/\//)
+  // What Excel put on the clipboard for the cells of a workbook, and the
+  // workbook itself, read by the two readers, are the same table. (One cell
+  // alone is text from the clipboard and a table of one cell from the file.)
+  test('the clipboard and the file of one workbook read the same', async ({ page }) => {
+    const dirs = [...new Set(files(SAMPLES4, /\.xlsx$/).map((f) => f.replace(/\/[^/]+$/, '')))].filter((d) => /_fixtures/.test(d))
+    const styles = ['color', 'highlight', 'align', 'cellBackground']
+    const one = (html) => html.replace(/^<table><tbody><tr><td>(.*)<\/td><\/tr><\/tbody><\/table>$/, (all, inner) => /<td|<tr/.test(inner) ? all : inner)
+    let same = 0
+    for (const dir of dirs) {
+      const fromFile = (await page.evaluate(async ({ b64, styles }) => (await window.office.xlsx()).xlsxToHTML(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), { styles }), { b64: readFileSync(files(dir, /\.xlsx$/)[0]).toString('base64'), styles }))
+      for (const input of files(dir, /^(chrome|firefox|safari|datatransfer)\.html$/)) {
+        const fromClipboard = await page.evaluate(({ html, styles }) => window.office.officeToHTML(html, { styles }), { html: readFileSync(input, 'utf8'), styles })
+        expect(one(fromClipboard), short(input)).toBe(one(fromFile))
+        same++
+      }
     }
+    expect(same).toBeGreaterThanOrEqual(5)
+  })
+
+  test('every clipboard sample comes out clean', async ({ page }) => {
+    const inputs = files(SAMPLES, /^input.*\.html$/).concat(files(SAMPLES4, /\.html$/).filter((f) => !/\/(expected|model|normalized)[^/]*$|\/manual\/|\/_helpers\//.test(f)))
+    expect(inputs.length).toBeGreaterThan(1000)
+    const sources = {}
+    for (const path of inputs) {
+      const html = readFileSync(path, 'utf8')
+      const res = await page.evaluate((html) => ({ source: window.office.officeSource(html), out: window.office.officeToHTML(html, { styles: 'keep' }) }), html)
+      sources[res.source] = (sources[res.source] || 0) + 1
+      expectSafe(res.out)
+      expect(res.out, short(path)).not.toMatch(/mso-|class=|<o:p|<!--|<font|<div|<b>|<i>|file:\/\//)
+    }
+    // Word, Excel, Google Docs and LibreOffice are all among them.
+    expect(sources.word).toBeGreaterThan(800)
+    expect(sources.excel).toBeGreaterThanOrEqual(5)
+    expect(sources['google-docs']).toBeGreaterThan(20)
+    expect(sources.libreoffice).toBeGreaterThan(50)
     expect(page.errors).toEqual([])
   })
 })

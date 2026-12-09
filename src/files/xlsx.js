@@ -82,6 +82,7 @@ class Workbook {
     this.rels = pkg.rels(this.main)
     const part = (type) => { for (const r of this.rels.values()) if (r.type === type && !r.external) return r.target; return null }
     this.date1904 = /^(1|true)$/.test(attr(kid(root, 'workbookPr'), 'date1904') || '')
+    this.fmt = { date1904: this.date1904, locale: options.locale }
     this.theme = this.readTheme(pkg.xml(part('theme') || 'xl/theme/theme1.xml'))
     this.readStyles(pkg.xml(part('styles') || 'xl/styles.xml'))
     this.strings = kids(pkg.xml(part('sharedStrings') || 'xl/sharedStrings.xml'), 'si')
@@ -147,7 +148,7 @@ class Workbook {
     this.xfs = kids(kid(root, 'cellXfs'), 'xf').map((x) => {
       const id = attr(x, 'numFmtId') || '0'
       const align = kid(x, 'alignment')
-      return { code: formats.has(id) ? formats.get(id) : builtinFormat(+id), font: fonts[+attr(x, 'fontId')] || {}, fill: fills[+attr(x, 'fillId')] || null, align: attr(align, 'horizontal') }
+      return { code: formats.has(id) ? formats.get(id) : builtinFormat(+id, this.options.locale), font: fonts[+attr(x, 'fontId')] || {}, fill: fills[+attr(x, 'fillId')] || null, align: attr(align, 'horizontal') }
     })
   }
 
@@ -201,6 +202,11 @@ class Workbook {
     const hiddenCols = []
     for (const c of kids(kid(root, 'cols'), 'col')) if (/^(1|true)$/.test(attr(c, 'hidden') || '')) hiddenCols.push([+attr(c, 'min'), +attr(c, 'max')])
     const colHidden = (c) => hiddenCols.some(([a, b]) => c >= a && c <= b)
+    // The widths of the columns that were given one, in characters.
+    const colWidths = []
+    for (const c of kids(kid(root, 'cols'), 'col')) { const w = parseFloat(attr(c, 'width')); if (w > 0) colWidths.push([+attr(c, 'min'), +attr(c, 'max'), w]) }
+    const fallback = parseFloat(attr(kid(root, 'sheetFormatPr'), 'defaultColWidth')) || 8.43
+    const colWidth = (c) => { for (const [a, b, w] of colWidths) if (c >= a && c <= b) return w; return fallback }
     const links = []
     const rels = this.pkg.rels(path)
     for (const h of kids(kid(root, 'hyperlinks'), 'hyperlink')) {
@@ -286,7 +292,8 @@ class Workbook {
       }
       out.push({ cells: row })
     }
-    return { t: 'table', rows: out }
+    // (A character is about seven pixels wide, and a cell has five around it.)
+    return { t: 'table', rows: out, widths: colWidths.length ? cols.map((c) => Math.round(colWidth(c) * 7 + 5)) : undefined }
   }
 
   cell (c, href) {
@@ -301,15 +308,15 @@ class Workbook {
       if (type === 's') runs = this.shared(+raw, font)
       else {
         let text
-        if (type === 'str') text = format(unescape(raw), xf.code, this.date1904)
+        if (type === 'str') text = format(unescape(raw), xf.code, this.fmt)
         else if (type === 'b') { text = raw === '1' || raw === 'true' ? 'TRUE' : 'FALSE'; natural = 'center' } else if (type === 'e') { text = raw; natural = 'center' } else if (type === 'd') {
           const t = Date.parse(/[zZ]|[+-]\d\d:\d\d$/.test(raw) ? raw : raw + 'Z')
           const serial = isNaN(t) ? null : (t - Date.UTC(1899, 11, 30)) / 86400000 - (this.date1904 ? 1462 : 0)
-          text = serial == null ? raw : format(serial, isDateFormat(xf.code) ? xf.code : 'yyyy-mm-dd', this.date1904)
+          text = serial == null ? raw : format(serial, isDateFormat(xf.code) ? xf.code : 'yyyy-mm-dd', this.fmt)
           natural = 'right'
         } else {
           const n = Number(raw)
-          text = isNaN(n) ? raw : format(n, xf.code, this.date1904)
+          text = isNaN(n) ? raw : format(n, xf.code, this.fmt)
           natural = 'right'
         }
         if (text) runs = [{ ...font, text }]

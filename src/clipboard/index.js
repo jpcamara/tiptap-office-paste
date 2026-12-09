@@ -11,6 +11,7 @@
 import { declarations, sheet } from './css.js'
 import { rtfPictures } from './rtf.js'
 import { toHTML, toInlineHTML } from '../model.js'
+import { isSymbolFont, symbolText } from '../symbols.js'
 
 // Which program some HTML from the clipboard came from: 'word', 'excel',
 // 'office' (another of them, or one of the web versions), or null.
@@ -23,6 +24,11 @@ export function officeSource (html) {
   if (/class=["']?Mso[A-Z]|mso-list:\s*l\d|<o:p>/.test(html)) return 'word'
   // Word and Excel in the browser.
   if (/class=["'][^"']*\b(?:OutlineElement|TextRun|NormalTextRun|ListContainerWrapper|TableCellContent)\b/.test(html)) return 'office'
+  if (/<google-sheets-html-origin|\sdata-sheets-(?:value|root|userformat|formula)=/i.test(head)) return 'google-sheets'
+  if (/\sid=["']?docs-internal-guid-/i.test(head)) return 'google-docs'
+  if (/<meta\s[^>]*content=["']?(?:LibreOffice|OpenOffice|Apache OpenOffice|NeoOffice)/i.test(head)) return 'libreoffice'
+  // Pages, Numbers, Notes, TextEdit and Mail on a Mac.
+  if (/<meta\s[^>]*content=["']?Cocoa HTML Writer/i.test(head)) return 'apple'
   return null
 }
 export const isOfficeHTML = (html) => officeSource(html) !== null
@@ -101,9 +107,12 @@ function marksOf (el, tag, st, marks) {
   }
   if ((v = st['vertical-align'])) { if (/^super/i.test(v)) set('va', 'sup'); else if (/^sub/i.test(v)) set('va', 'sub'); else if (/^baseline/i.test(v)) set('va', undefined) }
   if ((v = st.color)) set('color', v)
+  // (The size and the family in one, as Apple's programs write them.)
+  if ((v = st.font)) { const f = /(\d+(?:\.\d+)?(?:pt|px))(?:\/\S+)?\s+(.+)$/i.exec(v); if (f) { if (points(f[1])) set('size', points(f[1])); set('font', f[2].split(',')[0].replace(/["']/g, '').trim()) } }
   if ((v = st['font-size']) && points(v)) set('size', points(v))
   if ((v = st['font-family'])) set('font', v.split(',')[0].replace(/["']/g, '').trim())
   if ((v = st['text-transform'])) set('upper', /uppercase/i.test(v))
+  if ((v = el.getAttribute('dir') || st.direction) && BLOCKS.has(tag)) set('dir', /^rtl$/i.test(v) ? 'rtl' : undefined)
   if (!BLOCKS.has(tag)) {
     // A background on text is a highlight; on a block it is the block's.
     if ((v = st['mso-highlight'] || st['background-color'] || st.background)) set('bg', v.split(/\s+(?![^(]*\))/)[0])
@@ -126,6 +135,12 @@ function text (node, marks, ctx, sink) {
   if (st.space && data[0] === ' ') data = data.slice(1)
   if (!data) return
   st.space = data[data.length - 1] === ' '
+  // Text in a symbol font is written as the characters it looks like.
+  if (isSymbolFont(marks.font)) {
+    data = symbolText(data, marks.font)
+    if (data) runs.push({ ...marks, font: undefined, text: data })
+    return
+  }
   runs.push({ ...marks, text: marks.upper ? data.toUpperCase() : data })
 }
 
@@ -137,9 +152,10 @@ function hard (data, marks, sink) {
 
 function addPicture (src, alt, width, height, marks, ctx, sink) {
   src = (src || '').trim()
-  if (!/^(https?:|data:)/i.test(src)) {
+  // (Safari hands Word's pictures over as addresses of its own, blob:, which
+  // are kept for whoever can fetch them.)
+  if (!/^(https?:|data:|blob:)/i.test(src)) {
     // A file on the disk of whoever copied: the RTF has it.
-    if (/^blob:/i.test(src)) return
     const p = ctx.pictures[ctx.picture++]
     if (!p) return
     src = 'data:' + p.type + ';base64,' + p.base64
@@ -205,7 +221,27 @@ function listOf (st, markerText, ctx) {
   }
   let start
   if (ordered) start = markerNumber(marker, kind) || +(def && def['mso-level-start-at']) || 1
-  return { id: (m[1] + ' ' + (m[3] || '')).toLowerCase(), level: Math.max(0, +m[2] - 1), ordered, kind, start, marker }
+  return { id: (m[1] + ' ' + (m[3] || '')).toLowerCase(), level: Math.max(0, +m[2] - 1), ordered, kind, start, marker, bullet: ordered ? undefined : bulletOf(marker || (def && def['mso-level-text']) || '') }
+}
+
+// Which of the three bullets HTML has a marker is closest to. Word's are
+// characters of its symbol fonts.
+function bulletOf (marker) {
+  const c = marker.replace(/["\s\u00a0]/g, '')
+  if (/^(o|\u25cb|\u25e6|\\?f06f)$/i.test(c)) return 'circle'
+  if (/^(\u00a7|\u25aa|\u25a0|\u25ab|\uf0a7|\\?f0a7)$/i.test(c)) return 'square'
+  if (/^(\u00b7|\u2022|\u25cf|\uf0b7|\\?f0b7)$/i.test(c)) return 'disc'
+  return undefined
+}
+const LIST_STYLES = { disc: 'disc', circle: 'circle', square: 'square' }
+// How far in a paragraph stands, how far apart its lines are, which way its
+// text runs.
+function layout (block, el, st) {
+  const indent = pixels(st['margin-left'])
+  if (indent > 0) block.indent = indent
+  const lh = /^(\d+(?:\.\d+)?)(%?)$/.exec(st['line-height'] || '')
+  if (lh) block.lineHeight = lh[2] ? +lh[1] / 100 : +lh[1]
+  if (/^rtl$/i.test(el.getAttribute('dir') || st.direction || '')) block.dir = 'rtl'
 }
 
 function paragraph (el, tag, st, marks, ctx, sink) {
@@ -220,12 +256,14 @@ function paragraph (el, tag, st, marks, ctx, sink) {
   const m = marksOf(el, tag, own, marks)
   const block = h || title ? { t: 'h', level: h ? +h[1] : 1, runs: [] } : { t: 'p', runs: [] }
   block.align = alignOf(el, own) || marks.align
+  if (marks.dir) block.dir = marks.dir
   const before = sink.blocks[sink.blocks.length - 1]
   sink.open(block)
   children(el, m, ctx, sink)
   const state = sink.state
   sink.close()
   const list = listOf(st, state.markerText, ctx)
+  layout(block, el, list ? {} : own)
   if (list && block.t === 'p') block.list = list
   else if (list && list.ordered && list.marker) block.runs.unshift({ text: list.marker + ' ' })
   else if (!list && block.t === 'p' && /^MsoListParagraph/i.test(cls) && before && before.t === 'p' && (before.list || before.cont)) block.cont = true
@@ -271,7 +309,23 @@ function table (el, marks, ctx) {
     }
   }
   visit(el, false)
-  return { t: 'table', rows }
+  // The widths of the columns: from the <col>s, or from a row whose cells
+  // each fill one column.
+  let widths = []
+  for (const col of el.querySelectorAll(':scope > col, :scope > colgroup > col, :scope > colgroup:not(:has(col))')) {
+    const w = pixels(col.getAttribute('width') || '') || pixels(styleOf(col, ctx).width)
+    const span = Math.min(1000, Math.max(1, parseInt(col.getAttribute('span'), 10) || 1))
+    for (let i = 0; i < span; i++) widths.push(w)
+  }
+  if (!widths.length) {
+    for (const tr of el.rows || []) {
+      const cells = Array.from(tr.cells)
+      if (!cells.length || cells.some((c) => c.colSpan > 1)) continue
+      widths = cells.map((c) => pixels(c.getAttribute('width') || '') || pixels(styleOf(c, ctx).width))
+      break
+    }
+  }
+  return { t: 'table', rows, widths: widths.length && widths.every((w) => w > 0) ? widths : undefined }
 }
 
 const TYPES = { 'lower-alpha': 'a', 'lower-latin': 'a', 'upper-alpha': 'A', 'upper-latin': 'A', 'lower-roman': 'i', 'upper-roman': 'I' }
@@ -295,13 +349,16 @@ function flatList (el, tag, depth, marks, ctx, sink) {
     const inner = new Sink()
     children(child, marksOf(child, 'li', own, marks), ctx, inner)
     const web = child.hasAttribute('data-aria-level')
+    const type = (own['list-style-type'] || st['list-style-type'] || '').toLowerCase()
     const item = listOf(own, '', ctx) || {
       id: web ? 'web ' + (child.getAttribute('data-listid') || '') : 'list',
       level: web ? Math.max(0, (parseInt(child.getAttribute('data-aria-level'), 10) || 1) - 1) : depth,
       ordered,
-      kind,
-      start
+      kind: ordered ? kind || TYPES[type] : undefined,
+      start,
+      bullet: ordered ? undefined : LIST_STYLES[type]
     }
+    if (child.getAttribute('role') === 'checkbox') item.checked = child.getAttribute('aria-checked') === 'true'
     let first = true
     for (const b of inner.blocks) {
       if (b.t === 'p' && !b.list && first) { b.list = item; first = false } else if (b.t === 'p' && !b.list) b.cont = true
@@ -313,13 +370,18 @@ function flatList (el, tag, depth, marks, ctx, sink) {
 
 function list (el, tag, st, marks, ctx, sink) {
   sink.close()
-  if (el.querySelector('li[data-aria-level], li[style*="mso-list"]')) return flatList(el, tag, 0, marks, ctx, sink)
+  // Lists whose items say their level themselves, and lists with a list
+  // straight inside them (Google Docs writes them so), go item by item.
+  if (el.querySelector('li[data-aria-level], li[style*="mso-list"], :scope > ul, :scope > ol')) return flatList(el, tag, 0, marks, ctx, sink)
   const ordered = tag === 'ol'
-  const block = { t: 'list', ordered, kind: ordered ? kindOf(el, st) : undefined, start: ordered ? parseInt(el.getAttribute('start'), 10) || 1 : undefined, items: [] }
+  const first = el.querySelector(':scope > li')
+  const type = (st['list-style-type'] || (first && styleOf(first, ctx)['list-style-type']) || '').toLowerCase()
+  const block = { t: 'list', ordered, kind: ordered ? kindOf(el, st) || TYPES[type] : undefined, start: ordered ? parseInt(el.getAttribute('start'), 10) || 1 : undefined, marker: ordered ? undefined : LIST_STYLES[type], items: [] }
   for (const child of Array.from(el.children)) {
     const inner = new Sink()
     if (child.localName === 'li') {
-      children(child, marks, ctx, inner)
+      children(child, marksOf(child, 'li', styleOf(child, ctx), marks), ctx, inner)
+      if (child.getAttribute('role') === 'checkbox') { inner.blocks.checked = child.getAttribute('aria-checked') === 'true'; block.task = true }
       block.items.push(inner.blocks)
     } else {
       // A list straight inside a list belongs to the item before it.
@@ -400,6 +462,10 @@ function node (n, marks, ctx, sink) {
       sink.close()
       sink.blocks.push({ t: 'hr' })
       return
+    case 'pre':
+      sink.close()
+      sink.blocks.push({ t: 'pre', text: n.textContent.replace(/\r\n?/g, '\n').replace(/^\n|\n$/g, '') })
+      return
     case 'br':
       // A page break is not a line break.
       if (st['page-break-before'] || st['break-before'] || /page-break/i.test(st['mso-special-character'] || '')) return
@@ -408,7 +474,31 @@ function node (n, marks, ctx, sink) {
       sink.state.space = true
       return
     case 'img':
+      // (Not the picture of a box that stands for one to tick.)
+      if (n.getAttribute('role') === 'checkbox') return
       return picture(n, st, marks, ctx, sink)
+  }
+  // A footnote: where it is named in the text there is its number, and the
+  // notes themselves are a list at the end.
+  if (st['mso-footnote-id'] || st['mso-endnote-id']) {
+    if (ctx.inNote) return
+    const number = n.textContent.replace(/[^\p{L}\p{N}*]/gu, '')
+    if (number) { sink.runs(marks).push({ text: number, va: 'sup' }); sink.state.space = false }
+    return
+  }
+  if (special === 'footnote-list' || special === 'endnote-list') {
+    sink.close()
+    const items = []
+    ctx.inNote = true
+    for (const note of n.querySelectorAll('div')) {
+      if (!/^(footnote|endnote)$/i.test(styleOf(note, ctx)['mso-element'] || '')) continue
+      const inner = new Sink()
+      children(note, marks, ctx, inner)
+      items.push(inner.blocks.length ? inner.blocks : [{ t: 'p', runs: [] }])
+    }
+    ctx.inNote = false
+    if (items.length) sink.blocks.push({ t: 'hr' }, { t: 'list', ordered: true, start: 1, kind: special === 'endnote-list' ? 'i' : undefined, items })
+    return
   }
   if (BLOCKS.has(tag)) {
     sink.close()
@@ -461,7 +551,8 @@ export function officeToModel (html, options = {}) {
   const ctx = { classes, lists, pictures, picture: 0, styles: new WeakMap() }
   const sink = new Sink()
   children(doc.body, {}, ctx, sink)
-  return officeSource(html) === 'excel' ? oneCell(sink.blocks) : sink.blocks
+  // One cell of a sheet is its text, not a table.
+  return /^(excel|google-sheets|libreoffice)$/.test(officeSource(html)) ? oneCell(sink.blocks) : sink.blocks
 }
 
 // The same as HTML. Options: `rtf`, `styles` (which of 'color', 'highlight',
