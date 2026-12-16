@@ -4,7 +4,11 @@
   "private": true,
   "description": "Paste from Word and Excel into Tiptap: copied content, and .docx and .xlsx files pasted or dropped",
   "author": "JP Camara",
-  "license": "UNLICENSED",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jpcamara/tiptap-office-paste.git"
+  },
   "type": "module",
   "main": "src/index.js",
   "exports": {

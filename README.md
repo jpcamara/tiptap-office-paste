@@ -7,6 +7,12 @@ Paste from Word and Excel (and Google Docs, Google Sheets, LibreOffice and the M
 
 Nothing is sent anywhere, and the readers are this package's own: one small dependency ([fflate](https://github.com/101arrowz/fflate), to open the zip a file is).
 
+It is not on npm. Install it from GitHub:
+
+```
+npm install github:jpcamara/tiptap-office-paste
+```
+
 ```js
 import { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
@@ -158,3 +164,7 @@ npm run corpus         # fetches the real files for tests/corpus.spec.js
 `tests/tools/` has what was used to find the differences: `show.mjs` prints the HTML for a file, `samples.mjs` runs the clipboard reader over every sample, `oracle.mjs` compares a file reader with mammoth.js or SheetJS, `formats.mjs` compares number formats with SheetJS's formatter, `pairs.mjs` and `pairs4.mjs` compare the clipboard and the file of each sample that has both.
 
 The parts: `src/model.js` is what every reader produces and the one writer that turns it into HTML; `src/clipboard/` reads clipboard HTML; `src/files/` reads `.docx` and `.xlsx` (`numfmt.js` is the number formats); `src/symbols.js` is the symbol fonts; `src/index.js` is the Tiptap extension.
+
+## Licence
+
+[MIT](LICENSE). The files `npm run corpus` fetches are other projects' test data under their own licences; none of them is kept in this repository.
